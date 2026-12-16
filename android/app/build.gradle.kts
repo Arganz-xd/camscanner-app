@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.arganz.camscanner.camscanner_app"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
