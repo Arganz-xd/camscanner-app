@@ -5,10 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../models/scanned_document.dart';
 import '../services/document_storage_service.dart';
 import '../services/export_service.dart';
+import '../services/image_import_service.dart';
 import '../services/permission_service.dart';
-import 'camera_screen.dart';
-import 'crop_screen.dart';
-import 'filter_preview_screen.dart';
+import '../services/scan_flow_helper.dart';
 
 /// Layar detail dokumen multi-halaman dengan opsi tambah, urutkan, ekspor PDF, simpan ke galeri, dan share.
 class DocumentDetailScreen extends StatefulWidget {
@@ -18,12 +17,14 @@ class DocumentDetailScreen extends StatefulWidget {
     required this.storageService,
     required this.exportService,
     required this.permissionService,
+    this.imageImportService,
   });
 
   final ScannedDocument initialDocument;
   final DocumentStorageService storageService;
   final ExportService exportService;
   final PermissionService permissionService;
+  final ImageImportService? imageImportService;
 
   @override
   State<DocumentDetailScreen> createState() => _DocumentDetailScreenState();
@@ -33,6 +34,11 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
   late ScannedDocument _document;
   bool _isBusy = false;
   String? _busyMessage;
+
+  late final ScanFlowHelper _scanFlow = ScanFlowHelper(
+    permissionService: widget.permissionService,
+    imageImportService: widget.imageImportService ?? ImageImportService(),
+  );
 
   @override
   void initState() {
@@ -51,36 +57,9 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
   }
 
   Future<void> _addPage() async {
-    final perm = await widget.permissionService.requestCameraPermission();
-    if (!perm.isGranted) {
-      if (!mounted) return;
-      if (perm.isPermanentlyDenied) {
-        await _showOpenSettingsDialog(
-          perm.message ?? 'Izin kamera diperlukan.',
-        );
-      } else {
-        _showSnack(perm.message ?? 'Izin kamera ditolak.', isError: true);
-      }
-      return;
-    }
-
-    if (!mounted) return;
-    final capturedPath = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const CameraScreen()),
-    );
-    if (capturedPath == null || !mounted) return;
-
-    final croppedBytes = await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => CropScreen(imagePath: capturedPath),
-      ),
-    );
-    if (croppedBytes == null || !mounted) return;
-
-    final filtered = await Navigator.of(context).push<FilteredPageResult>(
-      MaterialPageRoute(
-        builder: (_) => FilterPreviewScreen(croppedBytes: croppedBytes),
-      ),
+    final filtered = await _scanFlow.acquireAndProcessPage(
+      context,
+      sheetTitle: 'Tambah Halaman Dari',
     );
     if (filtered == null || !mounted) return;
 
@@ -299,29 +278,6 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
       });
       _showSnack('Gagal menyimpan ke galeri: $e', isError: true);
     }
-  }
-
-  Future<void> _showOpenSettingsDialog(String message) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Izin Diperlukan'),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Tutup'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              widget.permissionService.openSettings();
-            },
-            child: const Text('Buka Pengaturan'),
-          ),
-        ],
-      ),
-    );
   }
 
   void _openPagePreview(ScannedPage page, int index) {

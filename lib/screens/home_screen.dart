@@ -5,24 +5,25 @@ import 'package:material_ui/material_ui.dart';
 import '../models/scanned_document.dart';
 import '../services/document_storage_service.dart';
 import '../services/export_service.dart';
+import '../services/image_import_service.dart';
 import '../services/permission_service.dart';
-import 'camera_screen.dart';
-import 'crop_screen.dart';
+import '../services/scan_flow_helper.dart';
 import 'document_detail_screen.dart';
-import 'filter_preview_screen.dart';
 
-/// Halaman utama yang menampilkan daftar dokumen tersimpan dan tombol scan baru.
+/// Halaman utama yang menampilkan daftar dokumen tersimpan dan tombol scan/unggah dokumen baru.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.storageService,
     required this.permissionService,
     required this.exportService,
+    this.imageImportService,
   });
 
   final DocumentStorageService storageService;
   final PermissionService permissionService;
   final ExportService exportService;
+  final ImageImportService? imageImportService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -32,6 +33,13 @@ class _HomeScreenState extends State<HomeScreen> {
   List<ScannedDocument> _documents = const [];
   bool _isLoading = true;
   bool _isSaving = false;
+
+  late final ImageImportService _importService =
+      widget.imageImportService ?? ImageImportService();
+  late final ScanFlowHelper _scanFlow = ScanFlowHelper(
+    permissionService: widget.permissionService,
+    imageImportService: _importService,
+  );
 
   @override
   void initState() {
@@ -60,56 +68,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _startNewScan() async {
-    final perm = await widget.permissionService.requestCameraPermission();
-    if (!perm.isGranted) {
-      if (!mounted) return;
-      if (perm.isPermanentlyDenied) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Izin Kamera Diperlukan'),
-            content: Text(
-              perm.message ??
-                  'Izin kamera ditolak permanen. Buka Pengaturan untuk mengaktifkannya.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Tutup'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  widget.permissionService.openSettings();
-                },
-                child: const Text('Buka Pengaturan'),
-              ),
-            ],
-          ),
-        );
-      } else {
-        _showSnack(perm.message ?? 'Izin kamera ditolak.', isError: true);
-      }
-      return;
-    }
-
-    if (!mounted) return;
-    final capturedPath = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const CameraScreen()),
-    );
-    if (capturedPath == null || !mounted) return;
-
-    final croppedBytes = await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => CropScreen(imagePath: capturedPath),
-      ),
-    );
-    if (croppedBytes == null || !mounted) return;
-
-    final filtered = await Navigator.of(context).push<FilteredPageResult>(
-      MaterialPageRoute(
-        builder: (_) => FilterPreviewScreen(croppedBytes: croppedBytes),
-      ),
+    final filtered = await _scanFlow.acquireAndProcessPage(
+      context,
+      sheetTitle: 'Pindai Dokumen Baru',
     );
     if (filtered == null || !mounted) return;
 
@@ -138,6 +99,7 @@ class _HomeScreenState extends State<HomeScreen> {
           storageService: widget.storageService,
           exportService: widget.exportService,
           permissionService: widget.permissionService,
+          imageImportService: _importService,
         ),
       ),
     );
@@ -238,7 +200,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Tekan tombol Scan di bawah untuk memindai dokumen pertama Anda.',
+                      'Tekan tombol Scan di bawah untuk memotret atau mengunggah gambar dokumen pertama Anda.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: colorScheme.onSurfaceVariant,
