@@ -157,7 +157,7 @@ void main() {
     });
 
     testWidgets(
-        'HomeScreen menampilkan dialog pengaturan saat izin kamera ditolak permanen',
+        'HomeScreen menampilkan sheet sumber dan dialog pengaturan saat izin kamera ditolak permanen',
         (tester) async {
       await tester.pumpWidget(
         CamScannerApp(
@@ -175,6 +175,13 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Scan'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kamera'), findsOneWidget);
+      expect(find.text('Galeri Foto'), findsOneWidget);
+      expect(find.text('File Manager'), findsOneWidget);
+
+      await tester.tap(find.text('Kamera'));
       await tester.pumpAndSettle();
 
       expect(find.text('Izin Kamera Diperlukan'), findsOneWidget);

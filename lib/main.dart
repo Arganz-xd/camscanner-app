@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'screens/home_screen.dart';
 import 'services/document_storage_service.dart';
 import 'services/export_service.dart';
+import 'services/image_import_service.dart';
 import 'services/permission_service.dart';
 
 void main() {
@@ -17,16 +18,19 @@ class CamScannerApp extends StatelessWidget {
     DocumentStorageService? storageService,
     PermissionService? permissionService,
     ExportService? exportService,
+    ImageImportService? imageImportService,
   })  : storageService = storageService ?? DocumentStorageService(),
         permissionService = permissionService ?? const PermissionService(),
         exportService = exportService ??
             ExportService(
               permissionService: permissionService ?? const PermissionService(),
-            );
+            ),
+        imageImportService = imageImportService ?? ImageImportService();
 
   final DocumentStorageService storageService;
   final PermissionService permissionService;
   final ExportService exportService;
+  final ImageImportService imageImportService;
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +48,7 @@ class CamScannerApp extends StatelessWidget {
         storageService: storageService,
         permissionService: permissionService,
         exportService: exportService,
+        imageImportService: imageImportService,
       ),
     );
   }
