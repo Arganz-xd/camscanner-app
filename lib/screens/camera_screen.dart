@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/image_import_service.dart';
 import '../services/permission_service.dart';
+import '../widgets/camera_loading_overlay.dart';
 
 /// Layar kamera untuk memotret dokumen fisik atau mengimpor gambar dari galeri/file.
 class CameraScreen extends StatefulWidget {
@@ -24,12 +25,16 @@ class CameraScreen extends StatefulWidget {
 class _CameraScreenState extends State<CameraScreen>
     with WidgetsBindingObserver {
   CameraController? _controller;
+  CameraDescription? _activeCameraDescription;
   List<CameraDescription> _cameras = const [];
   FlashMode _flashMode = FlashMode.off;
   bool _isInitializing = true;
   bool _isCapturing = false;
   bool _isImporting = false;
   String? _errorMessage;
+  Future<void>? _initialization;
+  int _controllerGeneration = 0;
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
 
   late final ImageImportService _importService =
       widget.imageImportService ?? ImageImportService();
@@ -44,22 +49,34 @@ class _CameraScreenState extends State<CameraScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller?.dispose();
+    _controllerGeneration++;
+    final controller = _controller;
+    _controller = null;
+    controller?.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) {
-      return;
-    }
-
+    _lifecycleState = state;
     if (state == AppLifecycleState.inactive) {
-      controller.dispose();
+      final controller = _controller;
+      if (controller == null) return;
+
+      _controllerGeneration++;
       _controller = null;
-    } else if (state == AppLifecycleState.resumed) {
-      _initializeController(controller.description);
+      if (mounted) {
+        setState(() {
+          _isInitializing = true;
+          _errorMessage = null;
+        });
+      }
+      controller.dispose();
+    } else if (state == AppLifecycleState.resumed &&
+        _activeCameraDescription != null &&
+        _controller == null &&
+        _initialization == null) {
+      _initializeController(_activeCameraDescription!);
     }
   }
 
@@ -84,6 +101,7 @@ class _CameraScreenState extends State<CameraScreen>
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => _cameras.first,
       );
+      _activeCameraDescription = backCamera;
       await _initializeController(backCamera);
     } on CameraException catch (e) {
       if (!mounted) return;
@@ -101,33 +119,61 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _initializeController(CameraDescription description) async {
+    if (!mounted || _initialization != null) return;
+
     final previous = _controller;
     final nextController = CameraController(
       description,
       ResolutionPreset.high,
       enableAudio: false,
     );
+    final generation = ++_controllerGeneration;
     _controller = nextController;
+    _activeCameraDescription = description;
+    _isInitializing = true;
+    _errorMessage = null;
 
-    if (previous != null) {
-      await previous.dispose();
-    }
-
-    try {
-      await nextController.initialize();
-      await nextController.setFlashMode(_flashMode).catchError((_) {});
-      if (!mounted) return;
-      setState(() {
-        _isInitializing = false;
-        _errorMessage = null;
-      });
-    } on CameraException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isInitializing = false;
-        _errorMessage = e.description ?? 'Gagal menginisialisasi kamera.';
-      });
-    }
+    late final Future<void> initialization;
+    initialization = () async {
+      try {
+        await previous?.dispose();
+        await nextController.initialize();
+        if (generation != _controllerGeneration || !mounted) {
+          await nextController.dispose();
+          return;
+        }
+        await nextController.setFlashMode(_flashMode).catchError((_) {});
+        if (generation != _controllerGeneration || !mounted) return;
+        setState(() {
+          _isInitializing = false;
+          _errorMessage = null;
+        });
+      } on CameraException catch (e) {
+        if (generation != _controllerGeneration || !mounted) return;
+        setState(() {
+          _isInitializing = false;
+          _errorMessage = e.description ?? 'Gagal menginisialisasi kamera.';
+        });
+      } catch (e) {
+        if (generation != _controllerGeneration || !mounted) return;
+        setState(() {
+          _isInitializing = false;
+          _errorMessage = 'Gagal menginisialisasi kamera: $e';
+        });
+      } finally {
+        if (identical(_initialization, initialization)) {
+          _initialization = null;
+          if (mounted &&
+              _lifecycleState == AppLifecycleState.resumed &&
+              _controller == null &&
+              _activeCameraDescription != null) {
+            _initializeController(_activeCameraDescription!);
+          }
+        }
+      }
+    }();
+    _initialization = initialization;
+    await initialization;
   }
 
   Future<void> _cycleFlashMode() async {
@@ -394,22 +440,9 @@ class _CameraScreenState extends State<CameraScreen>
                 ),
               ],
             ),
-            if (_isImporting)
-              Container(
-                color: Colors.black54,
-                child: const Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircularProgressIndicator(color: Colors.white),
-                      SizedBox(height: 12),
-                      Text(
-                        'Memuat gambar...',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ],
-                  ),
-                ),
+            CameraLoadingOverlay(
+              isImporting: _isImporting,
+              isInitializing: _isInitializing,
               ),
           ],
         ),
@@ -418,12 +451,6 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildCameraPreview() {
-    if (_isInitializing) {
-      return const Center(
-        child: CircularProgressIndicator(color: Colors.white),
-      );
-    }
-
     if (_errorMessage != null) {
       return Center(
         child: Padding(
@@ -450,7 +477,10 @@ class _CameraScreenState extends State<CameraScreen>
       );
     }
 
-    final controller = _controller!;
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) {
+      return const SizedBox.expand();
+    }
     return Center(
       child: AspectRatio(
         aspectRatio: 1 / controller.value.aspectRatio,
